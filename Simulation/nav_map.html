@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Navigation Simulation — Map Overlay</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;600;700&display=swap" rel="stylesheet"/>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:      #080e1a;
+    --panel:   #0d1729cc;
+    --border:  #1b3a6b;
+    --accent:  #00c9ff;
+    --sim:     #00e5ff;
+    --gps:     #ff6b6b;
+    --vehicle: #ffd700;
+    --ignored: #a8ff78;
+    --applied: #ff9f43;
+    --text:    #c8d8eb;
+    --mono:    'Share Tech Mono', monospace;
+    --head:    'Rajdhani', sans-serif;
+  }
+
+  html, body { width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+
+  #map { width: 100%; height: 100%; }
+
+  /* ── HUD panels ──────────────────────────────────────────────────────── */
+  .hud {
+    position: absolute;
+    z-index: 1000;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    border-radius: 6px;
+    font-family: var(--mono);
+    color: var(--text);
+    font-size: 12px;
+    pointer-events: auto;
+  }
+
+  /* Title bar */
+  #title-bar {
+    top: 12px; left: 50%; transform: translateX(-50%);
+    padding: 8px 24px;
+    font-family: var(--head);
+    font-size: 18px; font-weight: 700;
+    letter-spacing: 3px;
+    color: var(--accent);
+    border-color: var(--accent);
+    text-shadow: 0 0 16px var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Telemetry — left */
+  #tele {
+    top: 60px; left: 12px;
+    padding: 14px 16px;
+    min-width: 230px;
+    line-height: 1.9;
+  }
+  #tele .label { color: #5a8fc4; font-size: 10px; letter-spacing: 1px; }
+  #tele .val   { color: #fff; font-size: 13px; }
+  #tele .hi    { color: var(--accent); }
+  #tele .warn  { color: var(--applied); }
+  #tele .ok    { color: var(--ignored); }
+  #tele h3 {
+    font-family: var(--head); font-size: 13px; font-weight: 600;
+    color: var(--accent); letter-spacing: 2px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px; margin-bottom: 8px;
+  }
+
+  /* Progress bar */
+  #prog-wrap {
+    bottom: 32px; left: 50%; transform: translateX(-50%);
+    padding: 10px 20px;
+    width: min(500px, 90vw);
+  }
+  #prog-label {
+    font-family: var(--head); font-size: 11px; letter-spacing: 2px;
+    color: var(--accent); margin-bottom: 6px;
+    display: flex; justify-content: space-between;
+  }
+  #prog-bar-bg {
+    background: #1a3050; height: 8px; border-radius: 4px; overflow: hidden;
+  }
+  #prog-bar {
+    height: 100%; width: 0%; border-radius: 4px;
+    background: linear-gradient(90deg, #0073ff, #00c9ff);
+    transition: width 0.1s linear;
+  }
+
+  /* Controls — right */
+  #controls {
+    top: 60px; right: 12px;
+    padding: 14px 16px;
+    min-width: 170px;
+  }
+  #controls h3 {
+    font-family: var(--head); font-size: 13px; font-weight: 600;
+    color: var(--accent); letter-spacing: 2px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .ctrl-row { margin-bottom: 8px; }
+  .ctrl-row label { font-size: 10px; color: #5a8fc4; letter-spacing: 1px; display: block; margin-bottom: 3px; }
+  input[type=range] {
+    width: 100%; accent-color: var(--accent); cursor: pointer;
+  }
+  .btn {
+    display: block; width: 100%; margin-top: 8px; padding: 7px;
+    background: transparent; border: 1px solid var(--accent);
+    color: var(--accent); font-family: var(--mono); font-size: 12px;
+    letter-spacing: 1px; cursor: pointer; border-radius: 3px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .btn:hover { background: var(--accent); color: #000; }
+
+  /* Legend */
+  #legend {
+    bottom: 80px; right: 12px;
+    padding: 12px 16px;
+    font-size: 11px; line-height: 2;
+  }
+  #legend h3 {
+    font-family: var(--head); font-size: 12px; color: var(--accent);
+    letter-spacing: 2px; margin-bottom: 4px;
+  }
+  .leg-row { display: flex; align-items: center; gap: 8px; }
+  .leg-swatch {
+    width: 28px; height: 4px; border-radius: 2px; flex-shrink: 0;
+  }
+  .leg-dot {
+    width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+  }
+
+  /* Corner decorations */
+  .corner {
+    position: absolute; z-index: 999;
+    width: 22px; height: 22px; pointer-events: none;
+  }
+  .corner svg { width: 100%; height: 100%; }
+  .c-tl { top: 6px; left: 6px; }
+  .c-tr { top: 6px; right: 6px; transform: scaleX(-1); }
+  .c-bl { bottom: 6px; left: 6px; transform: scaleY(-1); }
+  .c-br { bottom: 6px; right: 6px; transform: scale(-1); }
+
+  /* Leaflet overrides */
+  .leaflet-control-attribution { display: none !important; }
+  .leaflet-control-zoom { border: 1px solid var(--border) !important; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important; color: var(--accent) !important;
+    border-bottom-color: var(--border) !important;
+    font-family: var(--mono) !important;
+  }
+
+  /* Vehicle marker pulse */
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 #ffd70088; }
+    70%  { box-shadow: 0 0 0 12px #ffd70000; }
+    100% { box-shadow: 0 0 0 0 #ffd70000; }
+  }
+  .vehicle-icon {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--vehicle); border: 2px solid #fff;
+    animation: pulse 1.2s infinite;
+  }
+
+  /* Scan line overlay */
+  body::after {
+    content: ''; position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px, #00000008 2px, #00000008 4px
+    );
+    pointer-events: none; z-index: 9999;
+  }
+</style>
+</head>
+<body>
+
+<!-- Corner brackets -->
+<div class="corner c-tl"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-tr"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-bl"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-br"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+
+<div id="map"></div>
+
+<div class="hud" id="title-bar">⬡ NAV SIMULATION ⬡</div>
+
+<div class="hud" id="tele">
+  <h3>TELEMETRY</h3>
+  <div><span class="label">SEGMENT</span><br><span class="val hi" id="t-seg">—</span></div>
+  <div><span class="label">BEARING</span><br><span class="val" id="t-brg">—</span></div>
+  <div><span class="label">DEVIATION (RAW)</span><br><span class="val" id="t-dev">—</span></div>
+  <div><span class="label">DEV ACTION</span><br><span class="val" id="t-act">—</span></div>
+  <div><span class="label">SEG DISTANCE</span><br><span class="val" id="t-dist">—</span></div>
+  <div><span class="label">CUMULATIVE</span><br><span class="val" id="t-cum">—</span></div>
+  <div><span class="label">POS ERROR vs GPS</span><br><span class="val warn" id="t-err">—</span></div>
+  <div><span class="label">LAT / LON</span><br><span class="val" id="t-pos">—</span></div>
+</div>
+
+<div class="hud" id="controls">
+  <h3>CONTROLS</h3>
+  <div class="ctrl-row">
+    <label>SPEED ×<span id="spd-val">2</span></label>
+    <input type="range" id="spd" min="0.25" max="10" step="0.25" value="2"/>
+  </div>
+  <div class="ctrl-row">
+    <label>DEV THRESHOLD: ±<span id="thr-val">10</span>°</label>
+    <input type="range" id="thr" min="0" max="45" step="1" value="10"/>
+  </div>
+  <button class="btn" id="btn-play">⏸ PAUSE</button>
+  <button class="btn" id="btn-reset">↺ RESTART</button>
+  <button class="btn" id="btn-follow">📍 FOLLOW: ON</button>
+  <button class="btn" id="btn-layer">🗺 TOGGLE LAYER</button>
+</div>
+
+<div class="hud" id="legend">
+  <h3>LEGEND</h3>
+  <div class="leg-row"><div class="leg-swatch" style="background:#00e5ff"></div><span>Simulated path</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#ff6b6b;opacity:0.7"></div><span>Actual GPS path</span></div>
+  <div class="leg-row"><div class="leg-dot" style="background:#ffd700"></div><span>Vehicle (dead reckoning)</span></div>
+  <div class="leg-row"><div class="leg-dot" style="background:#00e5ff;width:8px;height:8px"></div><span>Waypoints</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#a8ff78"></div><span>Dev ignored (&lt;threshold)</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#ff9f43"></div><span>Turn applied (&gt;threshold)</span></div>
+</div>
+
+<div class="hud" id="prog-wrap">
+  <div id="prog-label">
+    <span>ROUTE PROGRESS</span>
+    <span id="prog-pct">0.0%</span>
+  </div>
+  <div id="prog-bar-bg"><div id="prog-bar"></div></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+window.addEventListener('load', function () {
+// ── Map init ──────────────────────────────────────────────────────────────────
+const map = L.map('map', { zoomControl: true, attributionControl: false });
+
+const layers = {
+  osm: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 22, opacity: 0.85
+  }),
+  satellite: L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 22, opacity: 0.9
+  }),
+  dark: L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 22, opacity: 0.9
+  }),
+};
+let layerIdx = 2;
+const layerList = [layers.dark, layers.osm, layers.satellite];
+const layerNames = ['🌑 DARK', '🗺 MAP', '🛰 SATELLITE'];
+layerList[layerIdx].addTo(map);
+
+// ── Load data — injected directly by Python, no fetch needed ─────────────────
+async function loadData() {
+  if (window.NAV_DATA) return window.NAV_DATA;
+  // fallback demo if opened without Python injection
+  return generateDemo();
+}
+
+function generateDemo() {
+  const R = 6371000;
+  function dest(lat, lon, brg, d) {
+    const b = brg * Math.PI/180, dr = d/R;
+    const lat1 = lat * Math.PI/180, lon1 = lon * Math.PI/180;
+    const lat2 = Math.asin(Math.sin(lat1)*Math.cos(dr) + Math.cos(lat1)*Math.sin(dr)*Math.cos(b));
+    const lon2 = lon1 + Math.atan2(Math.sin(b)*Math.sin(dr)*Math.cos(lat1), Math.cos(dr)-Math.sin(lat1)*Math.sin(lat2));
+    return [lat2*180/Math.PI, lon2*180/Math.PI];
+  }
+  const segs = [], simPath = [], gpsPath = [];
+  let lat = 12.24338, lon = 75.23294, brg = 97.4, cum = 0;
+  simPath.push([lat, lon]); gpsPath.push([lat, lon]);
+  for (let i = 0; i < 80; i++) {
+    const rawDev = 6 * Math.sin(i / 8) + (i % 15 === 0 ? 18 * Math.sign(Math.sin(i)) : 0);
+    const ignored = Math.abs(rawDev) <= 10;
+    const effDev = ignored ? 0 : rawDev;
+    brg = (brg + effDev + 360) % 360;
+    const dist = 1.5;
+    const [nlat, nlon] = dest(lat, lon, brg, dist);
+    cum += dist;
+    segs.push({ seg: i, dist_m: dist, bearing: brg, raw_dev: rawDev,
+                eff_dev: effDev, ignored, error_m: Math.abs(effDev) * 0.01, cum_dist: cum });
+    simPath.push([nlat, nlon]);
+    gpsPath.push([nlat + (Math.random()-0.5)*0.000005, nlon + (Math.random()-0.5)*0.000005]);
+    lat = nlat; lon = nlon;
+  }
+  return { simPath, gpsPath, segments: segs, totalDist: cum,
+           devThreshold: 10, stats: { nSeg: 80, ignored: 60, applied: 20 } };
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+loadData().then(data => {
+  const { simPath, gpsPath, segments, totalDist, devThreshold } = data;
+  let threshold = devThreshold;
+  const nSeg = segments.length;
+
+  // Fit map
+  const allPts = [...simPath, ...gpsPath];
+  const bounds = L.latLngBounds(allPts);
+  map.fitBounds(bounds, { padding: [60, 60] });
+
+  // ── Static layers ──────────────────────────────────────────────────────────
+  // GPS path
+  const gpsPolyline = L.polyline(gpsPath, {
+    color: '#ff6b6b', weight: 2.5, opacity: 0.6, dashArray: '6 4'
+  }).addTo(map);
+
+  // Simulated path (full, dim)
+  const simPolylineFull = L.polyline(simPath, {
+    color: '#00e5ff', weight: 2, opacity: 0.2
+  }).addTo(map);
+
+  // Waypoint circles — drawn from actual CSV coordinates (gpsPath)
+  gpsPath.forEach((pt, i) => {
+    L.circleMarker(pt, {
+      radius: 3, color: '#ff6b6b', fillColor: '#ff6b6b',
+      fillOpacity: 0.8, weight: 1, opacity: 0.9
+    }).addTo(map).bindTooltip(`WP ${i}: ${pt[0].toFixed(6)}, ${pt[1].toFixed(6)}`, {
+      sticky: true, opacity: 0.9
+    });
+  });
+
+  // Simulated dead-reckoning waypoints (for comparison)
+  simPath.forEach((pt, i) => {
+    L.circleMarker(pt, {
+      radius: 2, color: '#00e5ff', fillColor: '#00e5ff',
+      fillOpacity: 0.5, weight: 1, opacity: 0.4
+    }).addTo(map);
+  });
+
+  // Start / end markers
+  L.marker(simPath[0], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div style="background:#00e676;width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 8px #00e676"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7]
+    })
+  }).addTo(map).bindTooltip('START', { permanent: false, className: '' });
+
+  L.marker(simPath[simPath.length - 1], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div style="background:#ff1744;width:14px;height:14px;border-radius:2px;border:2px solid #fff;transform:rotate(45deg);box-shadow:0 0 8px #ff1744"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7]
+    })
+  }).addTo(map).bindTooltip('END');
+
+  // ── Dynamic: done trail & vehicle ─────────────────────────────────────────
+  const donePolyline = L.polyline([], {
+    color: '#00e5ff', weight: 4, opacity: 0.95
+  }).addTo(map);
+
+  const vehicleMarker = L.marker(simPath[0], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div class="vehicle-icon"></div>',
+      iconSize: [20, 20], iconAnchor: [10, 10]
+    }),
+    zIndexOffset: 1000
+  }).addTo(map);
+
+  // Segment highlight (ignored / applied)
+  let segHighlight = null;
+
+  // ── Animation state ────────────────────────────────────────────────────────
+  let frame = 0, playing = true, follow = true;
+  let speed = 2;
+  const FRAMES_PER_SEG = 40;
+  const totalFrames = nSeg * FRAMES_PER_SEG;
+  let animHandle = null;
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  function step() {
+    if (!playing) { animHandle = requestAnimationFrame(step); return; }
+
+    const progress   = frame / totalFrames;
+    const segFloat   = progress * nSeg;
+    const segIdx     = Math.min(Math.floor(segFloat), nSeg - 1);
+    const frac       = segFloat - segIdx;
+    const seg        = segments[segIdx];
+
+    // Interpolate position
+    const p0 = simPath[segIdx];
+    const p1 = simPath[Math.min(segIdx + 1, simPath.length - 1)];
+    const curLat = lerp(p0[0], p1[0], frac);
+    const curLon = lerp(p0[1], p1[1], frac);
+    const curPos = [curLat, curLon];
+
+    // Update vehicle
+    vehicleMarker.setLatLng(curPos);
+    if (follow) map.panTo(curPos, { animate: true, duration: 0.1 });
+
+    // Done trail
+    const trailPts = simPath.slice(0, segIdx + 1).concat([curPos]);
+    donePolyline.setLatLngs(trailPts);
+
+    // Segment highlight
+    if (segHighlight) { map.removeLayer(segHighlight); segHighlight = null; }
+    const segColor = seg.ignored ? '#a8ff78' : '#ff9f43';
+    segHighlight = L.polyline([simPath[segIdx], simPath[Math.min(segIdx+1, simPath.length-1)]], {
+      color: segColor, weight: 5, opacity: 0.9
+    }).addTo(map);
+
+    // Cumulative distance
+    const cumDist = seg.cum_dist + frac * seg.dist_m;
+    const pct = totalDist > 0 ? cumDist / totalDist * 100 : 0;
+
+    // Telemetry
+    const devIgnored = Math.abs(seg.raw_dev) <= threshold;
+    document.getElementById('t-seg').textContent  = `${segIdx} / ${nSeg - 1}`;
+    document.getElementById('t-brg').textContent  = `${seg.bearing.toFixed(2)}°`;
+    document.getElementById('t-dev').textContent  = `${seg.raw_dev >= 0 ? '+' : ''}${seg.raw_dev.toFixed(2)}°`;
+    document.getElementById('t-act').innerHTML    = devIgnored
+      ? '<span class="ok">✓ IGNORED (within threshold)</span>'
+      : '<span class="warn">⟳ TURN APPLIED</span>';
+    document.getElementById('t-dist').textContent = `${seg.dist_m.toFixed(3)} m`;
+    document.getElementById('t-cum').textContent  = `${cumDist.toFixed(3)} m`;
+    document.getElementById('t-err').textContent  = `${seg.error_m.toFixed(4)} m`;
+    document.getElementById('t-pos').textContent  = `${curLat.toFixed(6)}, ${curLon.toFixed(6)}`;
+
+    // Progress bar
+    document.getElementById('prog-bar').style.width = pct.toFixed(1) + '%';
+    document.getElementById('prog-pct').textContent = pct.toFixed(1) + '%';
+
+    // Advance
+    frame = (frame + speed) % totalFrames;
+    animHandle = requestAnimationFrame(step);
+  }
+
+  animHandle = requestAnimationFrame(step);
+
+  // ── Controls ───────────────────────────────────────────────────────────────
+  document.getElementById('spd').addEventListener('input', e => {
+    speed = parseFloat(e.target.value);
+    document.getElementById('spd-val').textContent = speed;
+  });
+
+  document.getElementById('thr').addEventListener('input', e => {
+    threshold = parseFloat(e.target.value);
+    document.getElementById('thr-val').textContent = threshold;
+  });
+
+  document.getElementById('btn-play').addEventListener('click', function() {
+    playing = !playing;
+    this.textContent = playing ? '⏸ PAUSE' : '▶ PLAY';
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    frame = 0;
+  });
+
+  document.getElementById('btn-follow').addEventListener('click', function() {
+    follow = !follow;
+    this.textContent = follow ? '📍 FOLLOW: ON' : '📍 FOLLOW: OFF';
+  });
+
+  document.getElementById('btn-layer').addEventListener('click', function() {
+    map.removeLayer(layerList[layerIdx]);
+    layerIdx = (layerIdx + 1) % layerList.length;
+    layerList[layerIdx].addTo(map);
+    this.textContent = `${layerNames[layerIdx]}`;
+  });
+  }); // loadData
+}); // window load
+</script>
+</body>
+</html>

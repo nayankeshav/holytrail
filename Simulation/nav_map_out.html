@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Navigation Simulation — Map Overlay</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;600;700&display=swap" rel="stylesheet"/>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:      #080e1a;
+    --panel:   #0d1729cc;
+    --border:  #1b3a6b;
+    --accent:  #00c9ff;
+    --sim:     #00e5ff;
+    --gps:     #ff6b6b;
+    --vehicle: #ffd700;
+    --ignored: #a8ff78;
+    --applied: #ff9f43;
+    --text:    #c8d8eb;
+    --mono:    'Share Tech Mono', monospace;
+    --head:    'Rajdhani', sans-serif;
+  }
+
+  html, body { width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+
+  #map { width: 100%; height: 100%; }
+
+  /* ── HUD panels ──────────────────────────────────────────────────────── */
+  .hud {
+    position: absolute;
+    z-index: 1000;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    border-radius: 6px;
+    font-family: var(--mono);
+    color: var(--text);
+    font-size: 12px;
+    pointer-events: auto;
+  }
+
+  /* Title bar */
+  #title-bar {
+    top: 12px; left: 50%; transform: translateX(-50%);
+    padding: 8px 24px;
+    font-family: var(--head);
+    font-size: 18px; font-weight: 700;
+    letter-spacing: 3px;
+    color: var(--accent);
+    border-color: var(--accent);
+    text-shadow: 0 0 16px var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Telemetry — left */
+  #tele {
+    top: 60px; left: 12px;
+    padding: 14px 16px;
+    min-width: 230px;
+    line-height: 1.9;
+  }
+  #tele .label { color: #5a8fc4; font-size: 10px; letter-spacing: 1px; }
+  #tele .val   { color: #fff; font-size: 13px; }
+  #tele .hi    { color: var(--accent); }
+  #tele .warn  { color: var(--applied); }
+  #tele .ok    { color: var(--ignored); }
+  #tele h3 {
+    font-family: var(--head); font-size: 13px; font-weight: 600;
+    color: var(--accent); letter-spacing: 2px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px; margin-bottom: 8px;
+  }
+
+  /* Progress bar */
+  #prog-wrap {
+    bottom: 32px; left: 50%; transform: translateX(-50%);
+    padding: 10px 20px;
+    width: min(500px, 90vw);
+  }
+  #prog-label {
+    font-family: var(--head); font-size: 11px; letter-spacing: 2px;
+    color: var(--accent); margin-bottom: 6px;
+    display: flex; justify-content: space-between;
+  }
+  #prog-bar-bg {
+    background: #1a3050; height: 8px; border-radius: 4px; overflow: hidden;
+  }
+  #prog-bar {
+    height: 100%; width: 0%; border-radius: 4px;
+    background: linear-gradient(90deg, #0073ff, #00c9ff);
+    transition: width 0.1s linear;
+  }
+
+  /* Controls — right */
+  #controls {
+    top: 60px; right: 12px;
+    padding: 14px 16px;
+    min-width: 170px;
+  }
+  #controls h3 {
+    font-family: var(--head); font-size: 13px; font-weight: 600;
+    color: var(--accent); letter-spacing: 2px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .ctrl-row { margin-bottom: 8px; }
+  .ctrl-row label { font-size: 10px; color: #5a8fc4; letter-spacing: 1px; display: block; margin-bottom: 3px; }
+  input[type=range] {
+    width: 100%; accent-color: var(--accent); cursor: pointer;
+  }
+  .btn {
+    display: block; width: 100%; margin-top: 8px; padding: 7px;
+    background: transparent; border: 1px solid var(--accent);
+    color: var(--accent); font-family: var(--mono); font-size: 12px;
+    letter-spacing: 1px; cursor: pointer; border-radius: 3px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .btn:hover { background: var(--accent); color: #000; }
+
+  /* Legend */
+  #legend {
+    bottom: 80px; right: 12px;
+    padding: 12px 16px;
+    font-size: 11px; line-height: 2;
+  }
+  #legend h3 {
+    font-family: var(--head); font-size: 12px; color: var(--accent);
+    letter-spacing: 2px; margin-bottom: 4px;
+  }
+  .leg-row { display: flex; align-items: center; gap: 8px; }
+  .leg-swatch {
+    width: 28px; height: 4px; border-radius: 2px; flex-shrink: 0;
+  }
+  .leg-dot {
+    width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+  }
+
+  /* Corner decorations */
+  .corner {
+    position: absolute; z-index: 999;
+    width: 22px; height: 22px; pointer-events: none;
+  }
+  .corner svg { width: 100%; height: 100%; }
+  .c-tl { top: 6px; left: 6px; }
+  .c-tr { top: 6px; right: 6px; transform: scaleX(-1); }
+  .c-bl { bottom: 6px; left: 6px; transform: scaleY(-1); }
+  .c-br { bottom: 6px; right: 6px; transform: scale(-1); }
+
+  /* Leaflet overrides */
+  .leaflet-control-attribution { display: none !important; }
+  .leaflet-control-zoom { border: 1px solid var(--border) !important; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important; color: var(--accent) !important;
+    border-bottom-color: var(--border) !important;
+    font-family: var(--mono) !important;
+  }
+
+  /* Vehicle marker pulse */
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 #ffd70088; }
+    70%  { box-shadow: 0 0 0 12px #ffd70000; }
+    100% { box-shadow: 0 0 0 0 #ffd70000; }
+  }
+  .vehicle-icon {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--vehicle); border: 2px solid #fff;
+    animation: pulse 1.2s infinite;
+  }
+
+  /* Scan line overlay */
+  body::after {
+    content: ''; position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px, #00000008 2px, #00000008 4px
+    );
+    pointer-events: none; z-index: 9999;
+  }
+</style>
+<script>
+window.NAV_DATA = {"simPath": [[12.24338, 75.23294], [12.243378262569719, 75.23295368881308], [12.243376525139437, 75.23296737762608], [12.243374787709156, 75.23298106643897], [12.243373050278876, 75.23299475525178], [12.243371312848595, 75.23300844406451], [12.243369575418313, 75.23302213287714], [12.243367837988034, 75.23303582168968], [12.243366100557752, 75.23304951050213], [12.243364363127473, 75.23306319931449], [12.243362625697191, 75.23307688812676], [12.243360888266912, 75.23309057693893], [12.24335915083663, 75.23310426575102], [12.24335741340635, 75.23311795456303], [12.243355675976069, 75.23313164337495], [12.24335393854579, 75.23314533218677], [12.243352201115508, 75.2331590209985], [12.243350463685228, 75.23317270981013], [12.243348726254949, 75.23318639862168], [12.243346988824667, 75.23320008743313], [12.243345251394388, 75.23321377624451], [12.243343513964108, 75.23322746505579], [12.243341776533828, 75.23324115386698], [12.243340039103549, 75.23325484267808], [12.243338301673267, 75.23326853148909], [12.243336564242988, 75.23328222030001], [12.243334826812708, 75.23329590911085], [12.243333089382428, 75.23330959792159], [12.243331351952149, 75.23332328673223], [12.243329614521869, 75.23333697554278], [12.24332787709159, 75.23335066435325], [12.24332613966131, 75.23336435316362], [12.24332440223103, 75.2333780419739], [12.24332266480075, 75.2333917307841], [12.24332092737047, 75.2334054195942], [12.243319189940191, 75.23341910840423], [12.24331745250991, 75.23343279721418], [12.243315715079628, 75.23344648602402], [12.243313977649349, 75.23346017483378], [12.243312240219067, 75.23347386364345], [12.243310502788786, 75.23348755245303], [12.243308765358504, 75.2335012412625], [12.243307027928225, 75.23351493007189], [12.243305290497943, 75.23352861888118], [12.243303553067662, 75.23354230769039], [12.243301815637382, 75.2335559964995], [12.2433000782071, 75.23356968530854], [12.24329834077682, 75.23358337411747], [12.24329660334654, 75.23359706292632], [12.243294865916258, 75.23361075173509], [12.243293128485979, 75.23362444054376], [12.243291391055697, 75.23363812935234], [12.243289653625418, 75.23365181816084], [12.243287916195136, 75.23366550696922], [12.243286178764857, 75.23367919577753], [12.243284441334577, 75.23369288458574], [12.243282703904296, 75.23370657339386], [12.243280966474016, 75.23372026220189], [12.243279229043736, 75.23373395100984], [12.243277491613455, 75.2337476398177], [12.243275754183175, 75.23376132862546]], "gpsPath": [[12.24338, 75.23294], [12.243378262569719, 75.23295368881308], [12.243376293484706, 75.23296734474721], [12.243374102536366, 75.23298096525065], [12.243371708315445, 75.23299454988103], [12.24336913739065, 75.23300810065608], [12.243366423188268, 75.23302162214279], [12.243363604634533, 75.23303512125615], [12.243360724623885, 75.23304860677987], [12.243357828372018, 75.23306208866086], [12.243354961706041, 75.23307557716117], [12.243352169338644, 75.2330890819712], [12.243349493171579, 75.23310261139315], [12.243346970676658, 75.23311617169414], [12.243344633408507, 75.23312976670444], [12.243342505709608, 75.23314339770161], [12.243340603671115, 75.23315706358078], [12.243338934409318, 75.2331707612708], [12.243337495706122, 75.23318448632163], [12.243336276043124, 75.23319823356597], [12.243335255035216, 75.2332119977516], [12.24333440424514, 75.23322577405085], [12.243333688338657, 75.23323955837864], [12.243333066523808, 75.23325334748618], [12.243332494207854, 75.23326713883773], [12.243331924801241, 75.23328093031535], [12.243331311597121, 75.23329471982656], [12.243330609655246, 75.23330850490618], [12.243329777619183, 75.23332228240452], [12.243328779395348, 75.23333604833962], [12.243327585622955, 75.23334979796296], [12.243326174867724, 75.23336352605061], [12.243324534481205, 75.2333772273921], [12.243322661083077, 75.2333908974122], [12.24332056064489, 75.23340453283456], [12.24331824817817, 75.23341813228376], [12.243315747053666, 75.23343169672741], [12.243313087998176, 75.2334452296798], [12.243310307827835, 75.23345873712239], [12.2433074479813, 75.23347222713595], [12.243304552913992, 75.23348570928061], [12.243301668408451, 75.23349919379535], [12.243298839849677, 75.23351269071397], [12.243296110510817, 75.23352620900637], [12.243293519895733, 75.23353975585033], [12.243291102189911, 75.23355333612061], [12.24328888487788, 75.23356695215173], [12.243286887589985, 75.23358060379192], [12.243285121240845, 75.23359428872432], [12.243283587513618, 75.23360800299393], [12.243282278728223, 75.23362174165096], [12.243281178109653, 75.23363549940773], [12.243280260447827, 75.23364927120917], [12.243279493117182, 75.23366305263684], [12.243278837405406, 75.23367684009729], [12.243278250088293, 75.23369063078562], [12.243277685181228, 75.23370442245415], [12.243277095795962, 75.23371821305003], [12.243276436031296, 75.2337320003079], [12.243275662826704, 75.2337457813916], [12.243274737707525, 75.23375955267034]], "segments": [{"seg": 0, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.0, "eff_dev": 0.0, "ignored": true, "error_m": 0.0, "cum_dist": 0.0}, {"seg": 1, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9933466539753084, "eff_dev": 0.0, "ignored": true, "error_m": 0.026005429150645895, "cum_dist": 1.5}, {"seg": 2, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9537450575679429, "eff_dev": 0.0, "ignored": true, "error_m": 0.07697712140199753, "cum_dist": 3.0}, {"seg": 3, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.8761206554319187, "eff_dev": 0.0, "ignored": true, "error_m": 0.15087911023625786, "cum_dist": 4.5}, {"seg": 4, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.7635680875224438, "eff_dev": 0.0, "ignored": true, "error_m": 0.24476130604116697, "cum_dist": 6.0}, {"seg": 5, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.6205744695418645, "eff_dev": 0.0, "ignored": true, "error_m": 0.3548786226879389, "cum_dist": 7.5}, {"seg": 6, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.452840505796658, "eff_dev": 0.0, "ignored": true, "error_m": 0.476841207919609, "cum_dist": 9.0}, {"seg": 7, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.2670532201061633, "eff_dev": 0.0, "ignored": true, "error_m": 0.605789410615691, "cum_dist": 10.5}, {"seg": 8, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.07061936526523027, "eff_dev": 0.0, "ignored": true, "error_m": 0.736586499663504, "cum_dist": 12.0}, {"seg": 9, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.12862986081655947, "eff_dev": 0.0, "ignored": true, "error_m": 0.8640218019308947, "cum_dist": 13.5}, {"seg": 10, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.3227510202625581, "eff_dev": 0.0, "ignored": true, "error_m": 0.9830168043346994, "cum_dist": 15.0}, {"seg": 11, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.5040051150304663, "eff_dev": 0.0, "ignored": true, "error_m": 1.0888266739896437, "cum_dist": 16.5}, {"seg": 12, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.665166116342192, "eff_dev": 0.0, "ignored": true, "error_m": 1.177229664717854, "cum_dist": 18.0}, {"seg": 13, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.7998090436484375, "eff_dev": 0.0, "ignored": true, "error_m": 1.2446969896146323, "cum_dist": 19.5}, {"seg": 14, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9025661083277896, "eff_dev": 0.0, "ignored": true, "error_m": 1.2885361136776232, "cum_dist": 21.0}, {"seg": 15, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9693407104801963, "eff_dev": 0.0, "ignored": true, "error_m": 1.3070011463122313, "cum_dist": 22.5}, {"seg": 16, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9974707574372275, "eff_dev": 0.0, "ignored": true, "error_m": 1.2993652293357814, "cum_dist": 24.0}, {"seg": 17, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9858347929962576, "eff_dev": 0.0, "ignored": true, "error_m": 1.2659514985563995, "cum_dist": 25.5}, {"seg": 18, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9348967063401119, "eff_dev": 0.0, "ignored": true, "error_m": 1.2081212560913146, "cum_dist": 27.0}, {"seg": 19, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.8466872382393262, "eff_dev": 0.0, "ignored": true, "error_m": 1.1282202873190397, "cum_dist": 28.5}, {"seg": 20, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.7247230218260512, "eff_dev": 0.0, "ignored": true, "error_m": 1.0294865797105655, "cum_dist": 30.0}, {"seg": 21, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.5738663855282908, "eff_dev": 0.0, "ignored": true, "error_m": 0.9159250123990957, "cum_dist": 31.5}, {"seg": 22, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.40013150737964054, "eff_dev": 0.0, "ignored": true, "error_m": 0.7921569777829938, "cum_dist": 33.0}, {"seg": 23, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.21044464871974355, "eff_dev": 0.0, "ignored": true, "error_m": 0.6632561766406746, "cum_dist": 34.5}, {"seg": 24, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.01236802601188458, "eff_dev": 0.0, "ignored": true, "error_m": 0.5345879885116525, "cum_dist": 36.0}, {"seg": 25, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.18620167086351103, "eff_dev": 0.0, "ignored": true, "error_m": 0.41168456689222527, "cum_dist": 37.5}, {"seg": 26, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.37734809471493236, "eff_dev": 0.0, "ignored": true, "error_m": 0.3002263715861153, "cum_dist": 39.0}, {"seg": 27, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.5534508408208296, "eff_dev": 0.0, "ignored": true, "error_m": 0.20629093212607158, "cum_dist": 40.5}, {"seg": 28, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.7074892484183266, "eff_dev": 0.0, "ignored": true, "error_m": 0.13702175476846096, "cum_dist": 42.0}, {"seg": 29, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.8333222922928201, "eff_dev": 0.0, "ignored": true, "error_m": 0.09956941406276433, "cum_dist": 43.5}, {"seg": 30, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9259334060741509, "eff_dev": 0.0, "ignored": true, "error_m": 0.08996418619699088, "cum_dist": 45.0}, {"seg": 31, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9816304769071564, "eff_dev": 0.0, "ignored": true, "error_m": 0.08973047367700548, "cum_dist": 46.5}, {"seg": 32, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9981930383399487, "eff_dev": 0.0, "ignored": true, "error_m": 0.09056004270010151, "cum_dist": 48.0}, {"seg": 33, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9749607933144233, "eff_dev": 0.0, "ignored": true, "error_m": 0.10463363937312317, "cum_dist": 49.5}, {"seg": 34, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.9128599381261466, "eff_dev": 0.0, "ignored": true, "error_m": 0.14905421716868844, "cum_dist": 51.0}, {"seg": 35, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.8143662379008987, "eff_dev": 0.0, "ignored": true, "error_m": 0.22419470227995067, "cum_dist": 52.5}, {"seg": 36, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.6834063256518306, "eff_dev": 0.0, "ignored": true, "error_m": 0.32244564562072936, "cum_dist": 54.0}, {"seg": 37, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.5252011598123687, "eff_dev": 0.0, "ignored": true, "error_m": 0.43695005840791024, "cum_dist": 55.5}, {"seg": 38, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.34605788109928426, "eff_dev": 0.0, "ignored": true, "error_m": 0.5617628922016216, "cum_dist": 57.0}, {"seg": 39, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.15311836671560286, "eff_dev": 0.0, "ignored": true, "error_m": 0.6912490146643099, "cum_dist": 58.5}, {"seg": 40, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.04592549375611554, "eff_dev": 0.0, "ignored": true, "error_m": 0.8199093333325649, "cum_dist": 60.0}, {"seg": 41, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.243138449718046, "eff_dev": 0.0, "ignored": true, "error_m": 0.9424308775040637, "cum_dist": 61.5}, {"seg": 42, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.43065824295746324, "eff_dev": 0.0, "ignored": true, "error_m": 1.053823434879706, "cum_dist": 63.0}, {"seg": 43, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.6010090510708324, "eff_dev": 0.0, "ignored": true, "error_m": 1.1495833665131774, "cum_dist": 64.5}, {"seg": 44, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.7473995249117564, "eff_dev": 0.0, "ignored": true, "error_m": 1.2258567984657325, "cum_dist": 66.0}, {"seg": 45, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.8639935382500283, "eff_dev": 0.0, "ignored": true, "error_m": 1.279586586389618, "cum_dist": 67.5}, {"seg": 46, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9461428557075493, "eff_dev": 0.0, "ignored": true, "error_m": 1.3086327474856856, "cum_dist": 69.0}, {"seg": 47, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.9905724432344414, "eff_dev": 0.0, "ignored": true, "error_m": 1.3118590815753497, "cum_dist": 70.5}, {"seg": 48, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.995511033381689, "eff_dev": 0.0, "ignored": true, "error_m": 1.2891811643766689, "cum_dist": 72.0}, {"seg": 49, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.960761740144747, "eff_dev": 0.0, "ignored": true, "error_m": 1.241573379672608, "cum_dist": 73.5}, {"seg": 50, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.8877099081872046, "eff_dev": 0.0, "ignored": true, "error_m": 1.1710353168949774, "cum_dist": 75.0}, {"seg": 51, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.7792678835208591, "eff_dev": 0.0, "ignored": true, "error_m": 1.0805207828213577, "cum_dist": 76.5}, {"seg": 52, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.6397589074605605, "eff_dev": 0.0, "ignored": true, "error_m": 0.973835855299964, "cum_dist": 78.0}, {"seg": 53, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.4747447626357655, "eff_dev": 0.0, "ignored": true, "error_m": 0.8555164150444172, "cum_dist": 79.5}, {"seg": 54, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.2908040422684337, "eff_dev": 0.0, "ignored": true, "error_m": 0.7307013785923895, "cum_dist": 81.0}, {"seg": 55, "dist_m": 1.5, "bearing": 97.4, "raw_dev": -0.09526988242105006, "eff_dev": 0.0, "ignored": true, "error_m": 0.6050277695740924, "cum_dist": 82.5}, {"seg": 56, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.10406238699692949, "eff_dev": 0.0, "ignored": true, "error_m": 0.48458972013508733, "cum_dist": 84.0}, {"seg": 57, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.2992460174332052, "eff_dev": 0.0, "ignored": true, "error_m": 0.376013700791951, "cum_dist": 85.5}, {"seg": 58, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.4824996534798345, "eff_dev": 0.0, "ignored": true, "error_m": 0.2865916522311936, "cum_dist": 87.0}, {"seg": 59, "dist_m": 1.5, "bearing": 97.4, "raw_dev": 0.6465175509579382, "eff_dev": 0.0, "ignored": true, "error_m": 0.22364838270924414, "cum_dist": 88.5}], "totalDist": 90.0, "devThreshold": 10.0, "stats": {"nSeg": 60, "ignored": 60, "applied": 0, "meanErr": 0.6964729094109637, "maxErr": 1.3118590815753497, "finalErr": 0.22364838270924414}};
+</script>
+</head>
+<body>
+
+<!-- Corner brackets -->
+<div class="corner c-tl"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-tr"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-bl"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+<div class="corner c-br"><svg viewBox="0 0 22 22"><path d="M1 21 L1 1 L21 1" fill="none" stroke="#1b3a6b" stroke-width="1.5"/></svg></div>
+
+<div id="map"></div>
+
+<div class="hud" id="title-bar">⬡ NAV SIMULATION ⬡</div>
+
+<div class="hud" id="tele">
+  <h3>TELEMETRY</h3>
+  <div><span class="label">SEGMENT</span><br><span class="val hi" id="t-seg">—</span></div>
+  <div><span class="label">BEARING</span><br><span class="val" id="t-brg">—</span></div>
+  <div><span class="label">DEVIATION (RAW)</span><br><span class="val" id="t-dev">—</span></div>
+  <div><span class="label">DEV ACTION</span><br><span class="val" id="t-act">—</span></div>
+  <div><span class="label">SEG DISTANCE</span><br><span class="val" id="t-dist">—</span></div>
+  <div><span class="label">CUMULATIVE</span><br><span class="val" id="t-cum">—</span></div>
+  <div><span class="label">POS ERROR vs GPS</span><br><span class="val warn" id="t-err">—</span></div>
+  <div><span class="label">LAT / LON</span><br><span class="val" id="t-pos">—</span></div>
+</div>
+
+<div class="hud" id="controls">
+  <h3>CONTROLS</h3>
+  <div class="ctrl-row">
+    <label>SPEED ×<span id="spd-val">2</span></label>
+    <input type="range" id="spd" min="0.25" max="10" step="0.25" value="2"/>
+  </div>
+  <div class="ctrl-row">
+    <label>DEV THRESHOLD: ±<span id="thr-val">10</span>°</label>
+    <input type="range" id="thr" min="0" max="45" step="1" value="10"/>
+  </div>
+  <button class="btn" id="btn-play">⏸ PAUSE</button>
+  <button class="btn" id="btn-reset">↺ RESTART</button>
+  <button class="btn" id="btn-follow">📍 FOLLOW: ON</button>
+  <button class="btn" id="btn-layer">🗺 TOGGLE LAYER</button>
+</div>
+
+<div class="hud" id="legend">
+  <h3>LEGEND</h3>
+  <div class="leg-row"><div class="leg-swatch" style="background:#00e5ff"></div><span>Simulated path</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#ff6b6b;opacity:0.7"></div><span>Actual GPS path</span></div>
+  <div class="leg-row"><div class="leg-dot" style="background:#ffd700"></div><span>Vehicle (dead reckoning)</span></div>
+  <div class="leg-row"><div class="leg-dot" style="background:#00e5ff;width:8px;height:8px"></div><span>Waypoints</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#a8ff78"></div><span>Dev ignored (&lt;threshold)</span></div>
+  <div class="leg-row"><div class="leg-swatch" style="background:#ff9f43"></div><span>Turn applied (&gt;threshold)</span></div>
+</div>
+
+<div class="hud" id="prog-wrap">
+  <div id="prog-label">
+    <span>ROUTE PROGRESS</span>
+    <span id="prog-pct">0.0%</span>
+  </div>
+  <div id="prog-bar-bg"><div id="prog-bar"></div></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+window.addEventListener('load', function () {
+// ── Map init ──────────────────────────────────────────────────────────────────
+const map = L.map('map', { zoomControl: true, attributionControl: false });
+
+const layers = {
+  osm: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 22, opacity: 0.85
+  }),
+  satellite: L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 22, opacity: 0.9
+  }),
+  dark: L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 22, opacity: 0.9
+  }),
+};
+let layerIdx = 2;
+const layerList = [layers.dark, layers.osm, layers.satellite];
+const layerNames = ['🌑 DARK', '🗺 MAP', '🛰 SATELLITE'];
+layerList[layerIdx].addTo(map);
+
+// ── Load data — injected directly by Python, no fetch needed ─────────────────
+async function loadData() {
+  if (window.NAV_DATA) return window.NAV_DATA;
+  // fallback demo if opened without Python injection
+  return generateDemo();
+}
+
+function generateDemo() {
+  const R = 6371000;
+  function dest(lat, lon, brg, d) {
+    const b = brg * Math.PI/180, dr = d/R;
+    const lat1 = lat * Math.PI/180, lon1 = lon * Math.PI/180;
+    const lat2 = Math.asin(Math.sin(lat1)*Math.cos(dr) + Math.cos(lat1)*Math.sin(dr)*Math.cos(b));
+    const lon2 = lon1 + Math.atan2(Math.sin(b)*Math.sin(dr)*Math.cos(lat1), Math.cos(dr)-Math.sin(lat1)*Math.sin(lat2));
+    return [lat2*180/Math.PI, lon2*180/Math.PI];
+  }
+  const segs = [], simPath = [], gpsPath = [];
+  let lat = 12.24338, lon = 75.23294, brg = 97.4, cum = 0;
+  simPath.push([lat, lon]); gpsPath.push([lat, lon]);
+  for (let i = 0; i < 80; i++) {
+    const rawDev = 6 * Math.sin(i / 8) + (i % 15 === 0 ? 18 * Math.sign(Math.sin(i)) : 0);
+    const ignored = Math.abs(rawDev) <= 10;
+    const effDev = ignored ? 0 : rawDev;
+    brg = (brg + effDev + 360) % 360;
+    const dist = 1.5;
+    const [nlat, nlon] = dest(lat, lon, brg, dist);
+    cum += dist;
+    segs.push({ seg: i, dist_m: dist, bearing: brg, raw_dev: rawDev,
+                eff_dev: effDev, ignored, error_m: Math.abs(effDev) * 0.01, cum_dist: cum });
+    simPath.push([nlat, nlon]);
+    gpsPath.push([nlat + (Math.random()-0.5)*0.000005, nlon + (Math.random()-0.5)*0.000005]);
+    lat = nlat; lon = nlon;
+  }
+  return { simPath, gpsPath, segments: segs, totalDist: cum,
+           devThreshold: 10, stats: { nSeg: 80, ignored: 60, applied: 20 } };
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+loadData().then(data => {
+  const { simPath, gpsPath, segments, totalDist, devThreshold } = data;
+  let threshold = devThreshold;
+  const nSeg = segments.length;
+
+  // Fit map
+  const allPts = [...simPath, ...gpsPath];
+  const bounds = L.latLngBounds(allPts);
+  map.fitBounds(bounds, { padding: [60, 60] });
+
+  // ── Static layers ──────────────────────────────────────────────────────────
+  // GPS path
+  const gpsPolyline = L.polyline(gpsPath, {
+    color: '#ff6b6b', weight: 2.5, opacity: 0.6, dashArray: '6 4'
+  }).addTo(map);
+
+  // Simulated path (full, dim)
+  const simPolylineFull = L.polyline(simPath, {
+    color: '#00e5ff', weight: 2, opacity: 0.2
+  }).addTo(map);
+
+  // Waypoint circles — drawn from actual CSV coordinates (gpsPath)
+  gpsPath.forEach((pt, i) => {
+    L.circleMarker(pt, {
+      radius: 3, color: '#ff6b6b', fillColor: '#ff6b6b',
+      fillOpacity: 0.8, weight: 1, opacity: 0.9
+    }).addTo(map).bindTooltip(`WP ${i}: ${pt[0].toFixed(6)}, ${pt[1].toFixed(6)}`, {
+      sticky: true, opacity: 0.9
+    });
+  });
+
+  // Simulated dead-reckoning waypoints (for comparison)
+  simPath.forEach((pt, i) => {
+    L.circleMarker(pt, {
+      radius: 2, color: '#00e5ff', fillColor: '#00e5ff',
+      fillOpacity: 0.5, weight: 1, opacity: 0.4
+    }).addTo(map);
+  });
+
+  // Start / end markers
+  L.marker(simPath[0], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div style="background:#00e676;width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 8px #00e676"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7]
+    })
+  }).addTo(map).bindTooltip('START', { permanent: false, className: '' });
+
+  L.marker(simPath[simPath.length - 1], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div style="background:#ff1744;width:14px;height:14px;border-radius:2px;border:2px solid #fff;transform:rotate(45deg);box-shadow:0 0 8px #ff1744"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7]
+    })
+  }).addTo(map).bindTooltip('END');
+
+  // ── Dynamic: done trail & vehicle ─────────────────────────────────────────
+  const donePolyline = L.polyline([], {
+    color: '#00e5ff', weight: 4, opacity: 0.95
+  }).addTo(map);
+
+  const vehicleMarker = L.marker(simPath[0], {
+    icon: L.divIcon({
+      className: '',
+      html: '<div class="vehicle-icon"></div>',
+      iconSize: [20, 20], iconAnchor: [10, 10]
+    }),
+    zIndexOffset: 1000
+  }).addTo(map);
+
+  // Segment highlight (ignored / applied)
+  let segHighlight = null;
+
+  // ── Animation state ────────────────────────────────────────────────────────
+  let frame = 0, playing = true, follow = true;
+  let speed = 2;
+  const FRAMES_PER_SEG = 40;
+  const totalFrames = nSeg * FRAMES_PER_SEG;
+  let animHandle = null;
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  function step() {
+    if (!playing) { animHandle = requestAnimationFrame(step); return; }
+
+    const progress   = frame / totalFrames;
+    const segFloat   = progress * nSeg;
+    const segIdx     = Math.min(Math.floor(segFloat), nSeg - 1);
+    const frac       = segFloat - segIdx;
+    const seg        = segments[segIdx];
+
+    // Interpolate position
+    const p0 = simPath[segIdx];
+    const p1 = simPath[Math.min(segIdx + 1, simPath.length - 1)];
+    const curLat = lerp(p0[0], p1[0], frac);
+    const curLon = lerp(p0[1], p1[1], frac);
+    const curPos = [curLat, curLon];
+
+    // Update vehicle
+    vehicleMarker.setLatLng(curPos);
+    if (follow) map.panTo(curPos, { animate: true, duration: 0.1 });
+
+    // Done trail
+    const trailPts = simPath.slice(0, segIdx + 1).concat([curPos]);
+    donePolyline.setLatLngs(trailPts);
+
+    // Segment highlight
+    if (segHighlight) { map.removeLayer(segHighlight); segHighlight = null; }
+    const segColor = seg.ignored ? '#a8ff78' : '#ff9f43';
+    segHighlight = L.polyline([simPath[segIdx], simPath[Math.min(segIdx+1, simPath.length-1)]], {
+      color: segColor, weight: 5, opacity: 0.9
+    }).addTo(map);
+
+    // Cumulative distance
+    const cumDist = seg.cum_dist + frac * seg.dist_m;
+    const pct = totalDist > 0 ? cumDist / totalDist * 100 : 0;
+
+    // Telemetry
+    const devIgnored = Math.abs(seg.raw_dev) <= threshold;
+    document.getElementById('t-seg').textContent  = `${segIdx} / ${nSeg - 1}`;
+    document.getElementById('t-brg').textContent  = `${seg.bearing.toFixed(2)}°`;
+    document.getElementById('t-dev').textContent  = `${seg.raw_dev >= 0 ? '+' : ''}${seg.raw_dev.toFixed(2)}°`;
+    document.getElementById('t-act').innerHTML    = devIgnored
+      ? '<span class="ok">✓ IGNORED (within threshold)</span>'
+      : '<span class="warn">⟳ TURN APPLIED</span>';
+    document.getElementById('t-dist').textContent = `${seg.dist_m.toFixed(3)} m`;
+    document.getElementById('t-cum').textContent  = `${cumDist.toFixed(3)} m`;
+    document.getElementById('t-err').textContent  = `${seg.error_m.toFixed(4)} m`;
+    document.getElementById('t-pos').textContent  = `${curLat.toFixed(6)}, ${curLon.toFixed(6)}`;
+
+    // Progress bar
+    document.getElementById('prog-bar').style.width = pct.toFixed(1) + '%';
+    document.getElementById('prog-pct').textContent = pct.toFixed(1) + '%';
+
+    // Advance
+    frame = (frame + speed) % totalFrames;
+    animHandle = requestAnimationFrame(step);
+  }
+
+  animHandle = requestAnimationFrame(step);
+
+  // ── Controls ───────────────────────────────────────────────────────────────
+  document.getElementById('spd').addEventListener('input', e => {
+    speed = parseFloat(e.target.value);
+    document.getElementById('spd-val').textContent = speed;
+  });
+
+  document.getElementById('thr').addEventListener('input', e => {
+    threshold = parseFloat(e.target.value);
+    document.getElementById('thr-val').textContent = threshold;
+  });
+
+  document.getElementById('btn-play').addEventListener('click', function() {
+    playing = !playing;
+    this.textContent = playing ? '⏸ PAUSE' : '▶ PLAY';
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    frame = 0;
+  });
+
+  document.getElementById('btn-follow').addEventListener('click', function() {
+    follow = !follow;
+    this.textContent = follow ? '📍 FOLLOW: ON' : '📍 FOLLOW: OFF';
+  });
+
+  document.getElementById('btn-layer').addEventListener('click', function() {
+    map.removeLayer(layerList[layerIdx]);
+    layerIdx = (layerIdx + 1) % layerList.length;
+    layerList[layerIdx].addTo(map);
+    this.textContent = `${layerNames[layerIdx]}`;
+  });
+  }); // loadData
+}); // window load
+</script>
+</body>
+</html>
